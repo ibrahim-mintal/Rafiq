@@ -97,16 +97,23 @@ class RafiqAudioController(context: Context) {
         player.play()
     }
 
+    private var rangeStartAyah: Int = 1
+    private var rangeEndAyah: Int = 0
+
     fun playAyah(
         reciter: Reciter,
         surahNumber: Int,
         surahName: String,
         ayahNumber: Int,
         totalAyahs: Int,
-        repeatCount: Int = _state.value.repeatPerAyah
+        repeatCount: Int = _state.value.repeatPerAyah,
+        rangeStart: Int = 1,
+        rangeEnd: Int = totalAyahs
     ) {
         currentReciter = reciter
         currentSurahName = surahName
+        rangeStartAyah = rangeStart.coerceIn(1, totalAyahs)
+        rangeEndAyah = rangeEnd.coerceIn(rangeStartAyah, totalAyahs)
         _state.value = AudioPlaybackState(
             kind = PlaybackKind.QURAN_AYAH,
             title = "$surahName — آية $ayahNumber",
@@ -131,19 +138,22 @@ class RafiqAudioController(context: Context) {
     private fun handleAyahEnded() {
         val s = _state.value
         val reciter = currentReciter ?: return
+        val maxAyah = if (rangeEndAyah > 0) rangeEndAyah else s.totalAyahsInSurah
         val shouldRepeat = s.repeatPerAyah == -1 || s.currentRepeatCount < s.repeatPerAyah
         if (shouldRepeat) {
             _state.value = s.copy(currentRepeatCount = s.currentRepeatCount + 1)
             player.seekTo(0)
             player.play()
-        } else if (s.activeAyah < s.totalAyahsInSurah) {
+        } else if (s.activeAyah < maxAyah) {
             playAyah(
                 reciter = reciter,
                 surahNumber = s.activeSurah,
                 surahName = currentSurahName,
                 ayahNumber = s.activeAyah + 1,
                 totalAyahs = s.totalAyahsInSurah,
-                repeatCount = s.repeatPerAyah
+                repeatCount = s.repeatPerAyah,
+                rangeStart = rangeStartAyah,
+                rangeEnd = maxAyah
             )
         } else {
             _state.value = s.copy(isPlaying = false, isBuffering = false)

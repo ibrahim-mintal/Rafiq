@@ -165,6 +165,32 @@ data class BookmarkEntry(
     val key: String get() = "$surah:$ayah"
 }
 
+enum class HifzHideMode(val storageKey: String, val labelAr: String, val descAr: String) {
+    SHOW_ALL("show_all", "قراءة", "عرض الآيات كاملة"),
+    HIDE_ALL("hide_all", "إخفاء كامل", "اختبار الحفظ مع التلميح والتسميع"),
+    FIRST_WORD_HINT("first_word", "أول كلمة", "إظهار بداية كل آية وإخفاء الباقي"),
+    ALTERNATE_WORDS("alternate", "نصف مخفي", "إخفاء كلمة وإظهار كلمة")
+}
+
+data class HifzMistakeRecord(
+    val surah: Int,
+    val ayah: Int,
+    val surahName: String,
+    val expectedWord: String,
+    val spokenWord: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class HifzReviewRecord(
+    val surah: Int,
+    val surahName: String,
+    val lastReviewedAt: Long = System.currentTimeMillis(),
+    val reviewCount: Int = 1,
+    val bestAccuracy: Int = 100,
+    val lastAccuracy: Int = 100,
+    val mistakeCount: Int = 0
+)
+
 data class UserPreferences(
     val themeId: AppThemeId = AppThemeId.EMERALD_GOLD,
     val cityId: String = "cairo",
@@ -189,6 +215,9 @@ data class UserPreferences(
     val tasbihTodayCount: Int = 0,
     val hifzCompletedSurahs: Set<Int> = emptySet(),
     val hifzMistakesCount: Int = 0,
+    val hifzMistakesLog: List<HifzMistakeRecord> = emptyList(),
+    val hifzReviews: List<HifzReviewRecord> = emptyList(),
+    val adhkarDoneToday: Map<String, Int> = emptyMap(),
     val voiceApiEndpoint: String = "",
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val customDhikrList: List<String> = emptyList()

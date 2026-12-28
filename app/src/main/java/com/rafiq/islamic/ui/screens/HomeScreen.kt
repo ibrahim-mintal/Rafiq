@@ -74,7 +74,8 @@ fun HomeScreen(
     onOpenTasbih: () -> Unit,
     onOpenRadio: () -> Unit,
     onOpenPrayers: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenThemePicker: () -> Unit = onOpenSettings
 ) {
     val p = RafiqThemeTokens.palette
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -141,7 +142,7 @@ fun HomeScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             IconButton(
-                                onClick = onOpenSettings,
+                                onClick = onOpenThemePicker,
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)

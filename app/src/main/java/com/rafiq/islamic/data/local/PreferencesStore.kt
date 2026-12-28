@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rafiq.islamic.data.models.AppThemeId
 import com.rafiq.islamic.data.models.BookmarkEntry
+import com.rafiq.islamic.data.models.HifzMistakeRecord
+import com.rafiq.islamic.data.models.HifzReviewRecord
 import com.rafiq.islamic.data.models.PrayerCalcMethod
 import com.rafiq.islamic.data.models.PrayerKey
 import com.rafiq.islamic.data.models.UserPreferences
@@ -48,6 +50,10 @@ class PreferencesStore(private val context: Context) {
         val TASBIH_DATE = stringPreferencesKey("tasbih_date")
         val HIFZ_COMPLETED_SURAHS = stringPreferencesKey("hifz_completed_surahs")
         val HIFZ_MISTAKES = intPreferencesKey("hifz_mistakes")
+        val HIFZ_MISTAKES_LOG_JSON = stringPreferencesKey("hifz_mistakes_log_json")
+        val HIFZ_REVIEWS_JSON = stringPreferencesKey("hifz_reviews_json")
+        val ADHKAR_DATE = stringPreferencesKey("adhkar_date")
+        val ADHKAR_DONE_JSON = stringPreferencesKey("adhkar_done_json")
         val VOICE_API_ENDPOINT = stringPreferencesKey("voice_api_endpoint")
         val BOOKMARKS_JSON = stringPreferencesKey("bookmarks_json")
         val CUSTOM_DHIKR_JSON = stringPreferencesKey("custom_dhikr_json")
@@ -58,6 +64,7 @@ class PreferencesStore(private val context: Context) {
         val todayStr = LocalDate.now().toString()
         val storedReadDate = p[Keys.LAST_READ_DATE] ?: ""
         val storedTasbihDate = p[Keys.TASBIH_DATE] ?: ""
+        val storedAdhkarDate = p[Keys.ADHKAR_DATE] ?: ""
 
         val athanMap = PrayerKey.entries
             .filter { it.isFard }
@@ -90,6 +97,9 @@ class PreferencesStore(private val context: Context) {
             tasbihTodayCount = if (storedTasbihDate == todayStr) p[Keys.TASBIH_TODAY] ?: 0 else 0,
             hifzCompletedSurahs = hifzSet,
             hifzMistakesCount = p[Keys.HIFZ_MISTAKES] ?: 0,
+            hifzMistakesLog = decodeMistakes(p[Keys.HIFZ_MISTAKES_LOG_JSON]),
+            hifzReviews = decodeReviews(p[Keys.HIFZ_REVIEWS_JSON]),
+            adhkarDoneToday = if (storedAdhkarDate == todayStr) decodeIntMap(p[Keys.ADHKAR_DONE_JSON]) else emptyMap(),
             voiceApiEndpoint = p[Keys.VOICE_API_ENDPOINT] ?: "",
             bookmarks = decodeBookmarks(p[Keys.BOOKMARKS_JSON]),
             customDhikrList = decodeStrings(p[Keys.CUSTOM_DHIKR_JSON])
@@ -180,6 +190,28 @@ class PreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun setAdhkarDoneCount(id: String, doneCount: Int) {
+        val todayStr = LocalDate.now().toString()
+        context.dataStore.edit { p ->
+            val prevDate = p[Keys.ADHKAR_DATE] ?: ""
+            val map = if (prevDate == todayStr) decodeIntMap(p[Keys.ADHKAR_DONE_JSON]).toMutableMap() else mutableMapOf()
+            map[id] = doneCount
+            p[Keys.ADHKAR_DATE] = todayStr
+            p[Keys.ADHKAR_DONE_JSON] = encodeIntMap(map)
+        }
+    }
+
+    suspend fun resetAdhkarCategory(ids: List<String>) {
+        val todayStr = LocalDate.now().toString()
+        context.dataStore.edit { p ->
+            val prevDate = p[Keys.ADHKAR_DATE] ?: ""
+            val map = if (prevDate == todayStr) decodeIntMap(p[Keys.ADHKAR_DONE_JSON]).toMutableMap() else mutableMapOf()
+            ids.forEach { map.remove(it) }
+            p[Keys.ADHKAR_DATE] = todayStr
+            p[Keys.ADHKAR_DONE_JSON] = encodeIntMap(map)
+        }
+    }
+
     suspend fun addCustomDhikr(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
@@ -200,6 +232,67 @@ class PreferencesStore(private val context: Context) {
                 .toMutableSet()
             if (!set.add(surahNum)) set.remove(surahNum)
             p[Keys.HIFZ_COMPLETED_SURAHS] = set.sorted().joinToString(",")
+        }
+    }
+
+    suspend fun recordHifzMistake(record: HifzMistakeRecord) {
+        context.dataStore.edit { p ->
+            p[Keys.HIFZ_MISTAKES] = (p[Keys.HIFZ_MISTAKES] ?: 0) + 1
+            val list = decodeMistakes(p[Keys.HIFZ_MISTAKES_LOG_JSON]).toMutableList()
+            list.add(0, record)
+            p[Keys.HIFZ_MISTAKES_LOG_JSON] = encodeMistakes(list.take(60))
+        }
+    }
+
+    suspend fun clearMistakesForSurah(surahNum: Int) {
+        context.dataStore.edit { p ->
+            val list = decodeMistakes(p[Keys.HIFZ_MISTAKES_LOG_JSON]).filterNot { it.surah == surahNum }
+            p[Keys.HIFZ_MISTAKES_LOG_JSON] = encodeMistakes(list)
+        }
+    }
+
+    suspend fun recordHifzReviewSession(
+        surah: Int,
+        surahName: String,
+        accuracy: Int,
+        mistakes: Int,
+        markCompletedIfHigh: Boolean = true
+    ) {
+        context.dataStore.edit { p ->
+            val list = decodeReviews(p[Keys.HIFZ_REVIEWS_JSON]).toMutableList()
+            val idx = list.indexOfFirst { it.surah == surah }
+            val updated = if (idx >= 0) {
+                val prev = list[idx]
+                prev.copy(
+                    lastReviewedAt = System.currentTimeMillis(),
+                    reviewCount = prev.reviewCount + 1,
+                    bestAccuracy = maxOf(prev.bestAccuracy, accuracy),
+                    lastAccuracy = accuracy,
+                    mistakeCount = mistakes
+                )
+            } else {
+                HifzReviewRecord(
+                    surah = surah,
+                    surahName = surahName,
+                    lastReviewedAt = System.currentTimeMillis(),
+                    reviewCount = 1,
+                    bestAccuracy = accuracy,
+                    lastAccuracy = accuracy,
+                    mistakeCount = mistakes
+                )
+            }
+            if (idx >= 0) list.removeAt(idx)
+            list.add(0, updated)
+            p[Keys.HIFZ_REVIEWS_JSON] = encodeReviews(list.take(114))
+
+            if (markCompletedIfHigh && accuracy >= 90) {
+                val set = (p[Keys.HIFZ_COMPLETED_SURAHS] ?: "")
+                    .split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                    .toMutableSet()
+                set.add(surah)
+                p[Keys.HIFZ_COMPLETED_SURAHS] = set.sorted().joinToString(",")
+            }
         }
     }
 
@@ -264,6 +357,102 @@ class PreferencesStore(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeMistakes(list: List<HifzMistakeRecord>): String {
+        val arr = JSONArray()
+        list.forEach { m ->
+            arr.put(JSONObject().apply {
+                put("s", m.surah)
+                put("a", m.ayah)
+                put("sn", m.surahName)
+                put("w", m.expectedWord)
+                put("sp", m.spokenWord)
+                put("t", m.timestamp)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeMistakes(raw: String?): List<HifzMistakeRecord> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        HifzMistakeRecord(
+                            surah = o.getInt("s"),
+                            ayah = o.getInt("a"),
+                            surahName = o.getString("sn"),
+                            expectedWord = o.getString("w"),
+                            spokenWord = o.optString("sp", ""),
+                            timestamp = o.optLong("t", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeReviews(list: List<HifzReviewRecord>): String {
+        val arr = JSONArray()
+        list.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("s", r.surah)
+                put("sn", r.surahName)
+                put("t", r.lastReviewedAt)
+                put("rc", r.reviewCount)
+                put("ba", r.bestAccuracy)
+                put("la", r.lastAccuracy)
+                put("mc", r.mistakeCount)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeReviews(raw: String?): List<HifzReviewRecord> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        HifzReviewRecord(
+                            surah = o.getInt("s"),
+                            surahName = o.getString("sn"),
+                            lastReviewedAt = o.optLong("t", 0L),
+                            reviewCount = o.optInt("rc", 1),
+                            bestAccuracy = o.optInt("ba", 100),
+                            lastAccuracy = o.optInt("la", 100),
+                            mistakeCount = o.optInt("mc", 0)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeIntMap(map: Map<String, Int>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    private fun decodeIntMap(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val it = obj.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    put(k, obj.optInt(k, 0))
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     private fun encodeStrings(list: List<String>): String {

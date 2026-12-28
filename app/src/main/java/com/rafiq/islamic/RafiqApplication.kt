@@ -8,8 +8,14 @@ import android.media.RingtoneManager
 import com.rafiq.islamic.audio.RafiqAudioController
 import com.rafiq.islamic.data.local.PreferencesStore
 import com.rafiq.islamic.data.local.QuranRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class RafiqApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var preferencesStore: PreferencesStore
         private set
@@ -26,6 +32,11 @@ class RafiqApplication : Application() {
         quranRepository = QuranRepository(this)
         audioController = RafiqAudioController(this)
         createNotificationChannels()
+
+        // Preload the 114 surahs on background IO so the Quran tab opens instantaneously
+        appScope.launch {
+            runCatching { quranRepository.getSurahs() }
+        }
     }
 
     private fun createNotificationChannels() {

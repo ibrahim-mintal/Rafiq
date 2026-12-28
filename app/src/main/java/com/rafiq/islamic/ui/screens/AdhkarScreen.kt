@@ -30,7 +30,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,27 +45,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafiq.islamic.data.local.AdhkarData
 import com.rafiq.islamic.data.models.AdhkarCategory
+import com.rafiq.islamic.data.models.UserPreferences
 import com.rafiq.islamic.ui.components.ArchedHeader
 import com.rafiq.islamic.ui.components.RafiqCard
 import com.rafiq.islamic.ui.theme.RafiqThemeTokens
 import com.rafiq.islamic.ui.theme.dhikrTextStyle
 
 @Composable
-fun AdhkarScreen() {
+fun AdhkarScreen(
+    prefs: UserPreferences,
+    onUpdateDoneCount: (id: String, doneCount: Int) -> Unit,
+    onResetCategory: (ids: List<String>) -> Unit
+) {
     val p = RafiqThemeTokens.palette
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
     var selectedCategory by remember { mutableStateOf(AdhkarCategory.MORNING) }
-    val remainingCounts = remember {
-        mutableStateMapOf<String, Int>().apply {
-            (AdhkarData.morningAdhkar + AdhkarData.eveningAdhkar + AdhkarData.afterPrayerAdhkar)
-                .forEach { put(it.id, it.count) }
-        }
-    }
-
     val list = AdhkarData.byCategory(selectedCategory)
-    val doneCount = list.count { (remainingCounts[it.id] ?: it.count) == 0 }
+    val doneMap = prefs.adhkarDoneToday
+    val doneCount = list.count { (doneMap[it.id] ?: 0) >= it.count }
     val progress = doneCount.toFloat() / list.size.coerceAtLeast(1)
 
     Column(
@@ -97,7 +95,7 @@ fun AdhkarScreen() {
                         color = Color.White.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.clickable {
-                            list.forEach { remainingCounts[it.id] = it.count }
+                            onResetCategory(list.map { it.id })
                         }
                     ) {
                         Row(
@@ -156,12 +154,15 @@ fun AdhkarScreen() {
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(list, key = { it.id }) { item ->
-                val rem = remainingCounts[item.id] ?: item.count
+                val doneSoFar = (doneMap[item.id] ?: 0).coerceIn(0, item.count)
+                val rem = (item.count - doneSoFar).coerceAtLeast(0)
                 val done = rem == 0
                 RafiqCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -169,7 +170,7 @@ fun AdhkarScreen() {
                     borderColor = if (done) p.primary.copy(alpha = 0.6f) else p.border,
                     onClick = {
                         if (rem > 0) {
-                            remainingCounts[item.id] = rem - 1
+                            onUpdateDoneCount(item.id, doneSoFar + 1)
                             haptic.performHapticFeedback(
                                 if (rem == 1) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
                             )

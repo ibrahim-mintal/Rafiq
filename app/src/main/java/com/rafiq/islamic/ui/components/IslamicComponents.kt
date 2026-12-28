@@ -70,7 +70,7 @@ fun IslamicGeometricBackground(
     alpha: Float = 0.12f,
     cellSizeDp: Dp = 56.dp
 ) {
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(modifier = modifier.clip(androidx.compose.ui.graphics.RectangleShape)) {
         val step = cellSizeDp.toPx()
         val stroke = Stroke(width = 1.2.dp.toPx())
         val outerR = step * 0.42f
@@ -117,6 +117,7 @@ fun ArchedHeader(
             .background(palette.headerBrush)
     ) {
         IslamicGeometricBackground(
+            modifier = Modifier.matchParentSize(),
             color = palette.patternTint,
             alpha = 0.11f,
             cellSizeDp = 52.dp
@@ -125,7 +126,7 @@ fun ArchedHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             content = content
         )
     }
@@ -287,29 +288,41 @@ fun RafiqBottomBar(
     Surface(
         color = p.navBg,
         border = BorderStroke(0.5.dp, p.border),
-        shadowElevation = 6.dp
+        shadowElevation = 8.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
+                .padding(horizontal = 6.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
             RafiqBottomTabs.forEach { tab ->
                 val selected = currentRoute == tab.route
+                val bgColor by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (selected) p.primarySoft else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "tabBg"
+                )
+                val contentColor by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (selected) p.primary else p.textMuted,
+                    animationSpec = tween(200),
+                    label = "tabContent"
+                )
                 Column(
                     modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 2.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) p.primarySoft else Color.Transparent)
-                        .clickable { onSelect(tab.route) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .background(bgColor)
+                        .clickable { if (!selected) onSelect(tab.route) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.labelAr,
-                        tint = if (selected) p.primary else p.textMuted,
+                        tint = contentColor,
                         modifier = Modifier.size(21.dp)
                     )
                     Spacer(Modifier.height(2.dp))
@@ -319,7 +332,8 @@ fun RafiqBottomBar(
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = if (selected) p.primary else p.textMuted
+                        color = contentColor,
+                        maxLines = 1
                     )
                 }
             }

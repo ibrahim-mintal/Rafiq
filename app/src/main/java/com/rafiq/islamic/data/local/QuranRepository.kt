@@ -7,6 +7,9 @@ import com.rafiq.islamic.data.models.RadioStation
 import com.rafiq.islamic.data.models.Reciter
 import com.rafiq.islamic.data.models.Surah
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.Normalizer
@@ -15,6 +18,9 @@ class QuranRepository(private val context: Context) {
 
     @Volatile
     private var cachedSurahs: List<Surah>? = null
+
+    private val _surahsFlow = MutableStateFlow<List<Surah>>(emptyList())
+    val surahsFlow: StateFlow<List<Surah>> = _surahsFlow.asStateFlow()
 
     @Volatile
     private var cachedTafsir: Map<Int, List<String>>? = null
@@ -67,13 +73,13 @@ class QuranRepository(private val context: Context) {
         for (i in 0 until arr.length()) {
             val sObj = arr.getJSONObject(i)
             val sNum = sObj.getInt("num")
-            val sName = sObj.getString("name")
+            val sName = sObj.getString("name").replace("\uFEFF", "").trim()
             val ayahsArr = sObj.getJSONArray("ayahs")
             val ayahs = ArrayList<Ayah>(ayahsArr.length())
             for (j in 0 until ayahsArr.length()) {
                 val aObj = ayahsArr.getJSONObject(j)
                 val n = aObj.getInt("n")
-                val text = aObj.getString("t")
+                val text = aObj.getString("t").replace("\uFEFF", "").trim()
                 ayahs.add(
                     Ayah(
                         numberInSurah = n,
@@ -98,6 +104,7 @@ class QuranRepository(private val context: Context) {
         }
         cachedSurahs = list
         cachedNormalizedAyahs = idxList
+        _surahsFlow.value = list
         list
     }
 
@@ -141,10 +148,14 @@ class QuranRepository(private val context: Context) {
     fun getReciterById(id: String): Reciter = reciters.firstOrNull { it.id == id } ?: reciters.first()
 
     companion object {
-        private val DIACRITICS_REGEX = Regex("[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
+        private val DIACRITICS_REGEX = Regex("[\\uFEFF\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640\\u06DD\\u06DE\\u06E9]")
+        private val BASMALA_NORM = listOf("بسم", "الله", "الرحمن", "الرحيم")
 
-        fun normalizeArabic(input: String): String {
+        fun normalizeArabic(input: String, expandDaggerAlif: Boolean = false): String {
             var s = Normalizer.normalize(input, Normalizer.Form.NFC)
+            if (expandDaggerAlif) {
+                s = s.replace('\u0670', 'ا')
+            }
             s = s.replace(DIACRITICS_REGEX, "")
             s = s.replace('أ', 'ا')
                 .replace('إ', 'ا')
@@ -154,20 +165,83 @@ class QuranRepository(private val context: Context) {
                 .replace('ة', 'ه')
                 .replace('ؤ', 'و')
                 .replace('ئ', 'ي')
+                .replace('ۥ', 'و')
+                .replace('ۦ', 'ي')
             return s.replace(Regex("\\s+"), " ").trim()
         }
 
+        /**
+         * Strips leading Basmala reliably across all 112 surahs regardless of combining-mark ordering,
+         * shadda on ba' (بِّسْمِ), or leading UTF-8 BOM.
+         */
         fun stripLeadingBasmala(surahNumber: Int, ayahNumber: Int, text: String): String {
-            if (surahNumber == 1 || surahNumber == 9 || ayahNumber != 1) return text
-            val markers = listOf(
-                "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ",
-                "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ",
-                "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ "
-            )
-            for (m in markers) {
-                if (text.startsWith(m)) return text.removePrefix(m).trim()
+            val cleaned = text.replace("\uFEFF", "").trim()
+            if (surahNumber == 1 || surahNumber == 9 || ayahNumber != 1) return cleaned
+            val rawParts = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (rawParts.size > 4) {
+                val first4Norm = rawParts.take(4).map { normalizeArabic(it) }
+                if (first4Norm == BASMALA_NORM) {
+                    return rawParts.drop(4).joinToString(" ").trim()
+                }
             }
-            return text
+            return cleaned
+        }
+
+        /**
+         * Splits an ayah into real spoken/recited Quranic word tokens, discarding standalone
+         * waqf/pause marks (ۛ ۖ ۗ ۚ ۙ ۜ ۞ ۩) so Hifz masking and speech recognition align 1-to-1.
+         */
+        fun extractWordTokens(text: String): List<String> {
+            return text.replace("\uFEFF", "")
+                .split(Regex("\\s+"))
+                .filter { tok -> normalizeArabic(tok).isNotBlank() }
+        }
+
+        /**
+         * Quran-aware fuzzy word matcher that bridges Uthmani script (e.g. الكتاب / الصلوة / الرحمن)
+         * and standard Arabic ASR output (الكتاب / الصلاة / الرحمن).
+         */
+        fun isQuranWordMatch(expectedRaw: String, spokenRaw: String): Boolean {
+            val e1 = normalizeArabic(expectedRaw, expandDaggerAlif = false)
+            val e2 = normalizeArabic(expectedRaw, expandDaggerAlif = true)
+            val sp = normalizeArabic(spokenRaw, expandDaggerAlif = false)
+            if (e1.isEmpty() || sp.isEmpty()) return false
+            if (sp == e1 || sp == e2) return true
+            // Handle common waqf / tatweel / u-to-a mismatches (e.g. الصلوة vs الصلاه, الزكوة vs الزكاه)
+            val eWaw = e1.replace("و", "ا")
+            if (sp == eWaw) return true
+            // Strip optional leading "و" / "ف" tolerance only if exact match fails on longer words
+            val minLen = minOf(e1.length, sp.length)
+            if (minLen >= 3) {
+                if (levenshtein(e1, sp) <= 1 || levenshtein(e2, sp) <= 1) return true
+            }
+            if (minLen >= 5) {
+                if (levenshtein(e1, sp) <= 2 || levenshtein(e2, sp) <= 2) return true
+            }
+            return false
+        }
+
+        private fun levenshtein(a: String, b: String): Int {
+            if (a == b) return 0
+            if (a.isEmpty()) return b.length
+            if (b.isEmpty()) return a.length
+            var prev = IntArray(b.length + 1) { it }
+            var curr = IntArray(b.length + 1)
+            for (i in 1..a.length) {
+                curr[0] = i
+                for (j in 1..b.length) {
+                    val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                    curr[j] = minOf(
+                        curr[j - 1] + 1,
+                        prev[j] + 1,
+                        prev[j - 1] + cost
+                    )
+                }
+                val tmp = prev
+                prev = curr
+                curr = tmp
+            }
+            return prev[b.length]
         }
     }
 }
