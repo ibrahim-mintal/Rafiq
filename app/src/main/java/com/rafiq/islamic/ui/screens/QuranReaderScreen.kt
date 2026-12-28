@@ -161,7 +161,16 @@ fun QuranReaderScreen(
             if (a.numberInSurah in safeStart..safeEnd) {
                 val clean = QuranRepository.stripLeadingBasmala(s.number, a.numberInSurah, a.text)
                 QuranRepository.extractWordTokens(clean).forEachIndexed { wi, tok ->
-                    list.add(RecitationWordRef(gIdx++, a.numberInSurah, wi, tok))
+                    list.add(
+                        RecitationWordRef(
+                            globalIndex = gIdx++,
+                            surahNumber = s.number,
+                            surahName = s.name,
+                            ayahNumber = a.numberInSurah,
+                            wordKey = "${a.numberInSurah}-$wi",
+                            rawWord = tok
+                        )
+                    )
                 }
             }
         }
@@ -174,9 +183,9 @@ fun QuranReaderScreen(
         manualRevealed.clear()
         showSummaryDialog = false
         voiceTracker.startSession(
-            surahNumber = s.number,
-            surahName = s.name,
             words = rangeWordRefs,
+            detectMistakes = prefs.detectMistakes,
+            stopOnMistake = prefs.stopOnMistake,
             onMistake = { rec -> onRecordMistake(rec) }
         )
     }
@@ -733,11 +742,11 @@ fun QuranReaderScreen(
                                 } else {
                                     val hinted = voiceTracker.revealNextHint()
                                     if (hinted != null) {
-                                        manualRevealed[hinted.key] = true
+                                        manualRevealed[hinted.wordKey] = true
                                     } else {
                                         // Reveal next unrevealed word manually
-                                        val nextHidden = rangeWordRefs.firstOrNull { manualRevealed[it.key] != true }
-                                        if (nextHidden != null) manualRevealed[nextHidden.key] = true
+                                        val nextHidden = rangeWordRefs.firstOrNull { manualRevealed[it.wordKey] != true }
+                                        if (nextHidden != null) manualRevealed[nextHidden.wordKey] = true
                                     }
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }

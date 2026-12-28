@@ -14,6 +14,7 @@ import com.rafiq.islamic.data.models.AppThemeId
 import com.rafiq.islamic.data.models.BookmarkEntry
 import com.rafiq.islamic.data.models.HifzMistakeRecord
 import com.rafiq.islamic.data.models.HifzReviewRecord
+import com.rafiq.islamic.data.models.MushafViewMode
 import com.rafiq.islamic.data.models.PrayerCalcMethod
 import com.rafiq.islamic.data.models.PrayerKey
 import com.rafiq.islamic.data.models.UserPreferences
@@ -39,8 +40,10 @@ class PreferencesStore(private val context: Context) {
         val RECITER_ID = stringPreferencesKey("reciter_id")
         val QURAN_FONT_SIZE = floatPreferencesKey("quran_font_size")
         val CONTINUOUS_MUSHAF = booleanPreferencesKey("continuous_mushaf")
+        val MUSHAF_VIEW_MODE = stringPreferencesKey("mushaf_view_mode")
         val LAST_READ_SURAH = intPreferencesKey("last_read_surah")
         val LAST_READ_AYAH = intPreferencesKey("last_read_ayah")
+        val LAST_READ_PAGE = intPreferencesKey("last_read_page")
         val DAILY_GOAL_AYAHS = intPreferencesKey("daily_goal_ayahs")
         val TODAY_READ_AYAHS = intPreferencesKey("today_read_ayahs")
         val LAST_READ_DATE = stringPreferencesKey("last_read_date")
@@ -54,6 +57,14 @@ class PreferencesStore(private val context: Context) {
         val HIFZ_REVIEWS_JSON = stringPreferencesKey("hifz_reviews_json")
         val ADHKAR_DATE = stringPreferencesKey("adhkar_date")
         val ADHKAR_DONE_JSON = stringPreferencesKey("adhkar_done_json")
+        val DETECT_MISTAKES = booleanPreferencesKey("detect_mistakes")
+        val BEEP_ON_MISTAKE = booleanPreferencesKey("beep_on_mistake")
+        val STOP_ON_MISTAKE = booleanPreferencesKey("stop_on_mistake")
+        val DETECT_TASHKEEL = booleanPreferencesKey("detect_tashkeel")
+        val RESUMABLE_SESSION = booleanPreferencesKey("resumable_session")
+        val SAVED_DICT_PAGE = intPreferencesKey("saved_dict_page")
+        val SAVED_DICT_CURSOR = intPreferencesKey("saved_dict_cursor")
+        val SAVED_DICT_KEYS_JSON = stringPreferencesKey("saved_dict_keys_json")
         val VOICE_API_ENDPOINT = stringPreferencesKey("voice_api_endpoint")
         val BOOKMARKS_JSON = stringPreferencesKey("bookmarks_json")
         val CUSTOM_DHIKR_JSON = stringPreferencesKey("custom_dhikr_json")
@@ -87,8 +98,10 @@ class PreferencesStore(private val context: Context) {
             reciterId = p[Keys.RECITER_ID] ?: "husary",
             quranFontSizeSp = p[Keys.QURAN_FONT_SIZE] ?: 24f,
             continuousMushafMode = p[Keys.CONTINUOUS_MUSHAF] ?: false,
+            mushafViewMode = MushafViewMode.fromKey(p[Keys.MUSHAF_VIEW_MODE]),
             lastReadSurah = p[Keys.LAST_READ_SURAH] ?: 1,
             lastReadAyah = p[Keys.LAST_READ_AYAH] ?: 1,
+            lastReadPage = p[Keys.LAST_READ_PAGE] ?: 1,
             dailyGoalAyahs = p[Keys.DAILY_GOAL_AYAHS] ?: 20,
             todayReadAyahs = if (storedReadDate == todayStr) p[Keys.TODAY_READ_AYAHS] ?: 0 else 0,
             lastReadDateKey = storedReadDate,
@@ -100,6 +113,14 @@ class PreferencesStore(private val context: Context) {
             hifzMistakesLog = decodeMistakes(p[Keys.HIFZ_MISTAKES_LOG_JSON]),
             hifzReviews = decodeReviews(p[Keys.HIFZ_REVIEWS_JSON]),
             adhkarDoneToday = if (storedAdhkarDate == todayStr) decodeIntMap(p[Keys.ADHKAR_DONE_JSON]) else emptyMap(),
+            detectMistakes = p[Keys.DETECT_MISTAKES] ?: true,
+            beepOnMistake = p[Keys.BEEP_ON_MISTAKE] ?: true,
+            stopOnMistake = p[Keys.STOP_ON_MISTAKE] ?: true,
+            detectTashkeel = p[Keys.DETECT_TASHKEEL] ?: false,
+            resumableSession = p[Keys.RESUMABLE_SESSION] ?: true,
+            savedDictationPage = p[Keys.SAVED_DICT_PAGE] ?: 0,
+            savedDictationCursor = p[Keys.SAVED_DICT_CURSOR] ?: 0,
+            savedDictationMatchedKeys = decodeStrings(p[Keys.SAVED_DICT_KEYS_JSON]).toSet(),
             voiceApiEndpoint = p[Keys.VOICE_API_ENDPOINT] ?: "",
             bookmarks = decodeBookmarks(p[Keys.BOOKMARKS_JSON]),
             customDhikrList = decodeStrings(p[Keys.CUSTOM_DHIKR_JSON])
@@ -118,14 +139,6 @@ class PreferencesStore(private val context: Context) {
             it.remove(Keys.CUSTOM_LAT)
             it.remove(Keys.CUSTOM_LON)
             it.remove(Keys.CUSTOM_CITY_NAME)
-        }
-    }
-
-    suspend fun setCustomLocation(lat: Double, lon: Double, label: String) {
-        context.dataStore.edit {
-            it[Keys.CUSTOM_LAT] = lat
-            it[Keys.CUSTOM_LON] = lon
-            it[Keys.CUSTOM_CITY_NAME] = label
         }
     }
 
@@ -151,6 +164,59 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setContinuousMushafMode(enabled: Boolean) {
         context.dataStore.edit { it[Keys.CONTINUOUS_MUSHAF] = enabled }
+    }
+
+    suspend fun setMushafViewMode(mode: MushafViewMode) {
+        context.dataStore.edit { it[Keys.MUSHAF_VIEW_MODE] = mode.storageKey }
+    }
+
+    suspend fun setLastReadPage(page: Int, surah: Int, ayah: Int = 1) {
+        val today = LocalDate.now()
+        val todayStr = today.toString()
+        val yesterdayStr = today.minusDays(1).toString()
+        context.dataStore.edit { p ->
+            p[Keys.LAST_READ_PAGE] = page.coerceIn(1, 604)
+            p[Keys.LAST_READ_SURAH] = surah
+            p[Keys.LAST_READ_AYAH] = ayah
+            val prevDate = p[Keys.LAST_READ_DATE] ?: ""
+            if (prevDate != todayStr) {
+                val prevStreak = p[Keys.STREAK_DAYS] ?: 0
+                p[Keys.STREAK_DAYS] = if (prevDate == yesterdayStr) prevStreak + 1 else 1
+                p[Keys.LAST_READ_DATE] = todayStr
+            }
+        }
+    }
+
+    suspend fun setRecitationSetting(
+        detectMistakes: Boolean? = null,
+        beepOnMistake: Boolean? = null,
+        stopOnMistake: Boolean? = null,
+        detectTashkeel: Boolean? = null,
+        resumableSession: Boolean? = null
+    ) {
+        context.dataStore.edit { p ->
+            detectMistakes?.let { p[Keys.DETECT_MISTAKES] = it }
+            beepOnMistake?.let { p[Keys.BEEP_ON_MISTAKE] = it }
+            stopOnMistake?.let { p[Keys.STOP_ON_MISTAKE] = it }
+            detectTashkeel?.let { p[Keys.DETECT_TASHKEEL] = it }
+            resumableSession?.let { p[Keys.RESUMABLE_SESSION] = it }
+        }
+    }
+
+    suspend fun saveDictationSession(page: Int, cursor: Int, matchedKeys: Set<String>) {
+        context.dataStore.edit { p ->
+            p[Keys.SAVED_DICT_PAGE] = page
+            p[Keys.SAVED_DICT_CURSOR] = cursor
+            p[Keys.SAVED_DICT_KEYS_JSON] = encodeStrings(matchedKeys.toList())
+        }
+    }
+
+    suspend fun clearDictationSession() {
+        context.dataStore.edit { p ->
+            p[Keys.SAVED_DICT_PAGE] = 0
+            p[Keys.SAVED_DICT_CURSOR] = 0
+            p[Keys.SAVED_DICT_KEYS_JSON] = "[]"
+        }
     }
 
     suspend fun setDailyGoal(ayahs: Int) {
@@ -296,12 +362,6 @@ class PreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun incrementHifzMistakes() {
-        context.dataStore.edit { p ->
-            p[Keys.HIFZ_MISTAKES] = (p[Keys.HIFZ_MISTAKES] ?: 0) + 1
-        }
-    }
-
     suspend fun toggleOrUpdateBookmark(entry: BookmarkEntry, forceSave: Boolean = false) {
         context.dataStore.edit { p ->
             val list = decodeBookmarks(p[Keys.BOOKMARKS_JSON]).toMutableList()
@@ -326,12 +386,8 @@ class PreferencesStore(private val context: Context) {
         val arr = JSONArray()
         list.forEach { b ->
             arr.put(JSONObject().apply {
-                put("s", b.surah)
-                put("a", b.ayah)
-                put("sn", b.surahName)
-                put("t", b.snippet)
-                put("n", b.note)
-                put("c", b.createdAt)
+                put("s", b.surah); put("a", b.ayah); put("sn", b.surahName)
+                put("t", b.snippet); put("n", b.note); put("c", b.createdAt)
             })
         }
         return arr.toString()
@@ -344,16 +400,7 @@ class PreferencesStore(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    add(
-                        BookmarkEntry(
-                            surah = o.getInt("s"),
-                            ayah = o.getInt("a"),
-                            surahName = o.getString("sn"),
-                            snippet = o.getString("t"),
-                            note = o.optString("n", ""),
-                            createdAt = o.optLong("c", 0L)
-                        )
-                    )
+                    add(BookmarkEntry(o.getInt("s"), o.getInt("a"), o.getString("sn"), o.getString("t"), o.optString("n", ""), o.optLong("c", 0L)))
                 }
             }
         }.getOrDefault(emptyList())
@@ -363,12 +410,8 @@ class PreferencesStore(private val context: Context) {
         val arr = JSONArray()
         list.forEach { m ->
             arr.put(JSONObject().apply {
-                put("s", m.surah)
-                put("a", m.ayah)
-                put("sn", m.surahName)
-                put("w", m.expectedWord)
-                put("sp", m.spokenWord)
-                put("t", m.timestamp)
+                put("s", m.surah); put("a", m.ayah); put("sn", m.surahName)
+                put("w", m.expectedWord); put("sp", m.spokenWord); put("t", m.timestamp)
             })
         }
         return arr.toString()
@@ -381,16 +424,7 @@ class PreferencesStore(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    add(
-                        HifzMistakeRecord(
-                            surah = o.getInt("s"),
-                            ayah = o.getInt("a"),
-                            surahName = o.getString("sn"),
-                            expectedWord = o.getString("w"),
-                            spokenWord = o.optString("sp", ""),
-                            timestamp = o.optLong("t", 0L)
-                        )
-                    )
+                    add(HifzMistakeRecord(o.getInt("s"), o.getInt("a"), o.getString("sn"), o.getString("w"), o.optString("sp", ""), o.optLong("t", 0L)))
                 }
             }
         }.getOrDefault(emptyList())
@@ -400,13 +434,8 @@ class PreferencesStore(private val context: Context) {
         val arr = JSONArray()
         list.forEach { r ->
             arr.put(JSONObject().apply {
-                put("s", r.surah)
-                put("sn", r.surahName)
-                put("t", r.lastReviewedAt)
-                put("rc", r.reviewCount)
-                put("ba", r.bestAccuracy)
-                put("la", r.lastAccuracy)
-                put("mc", r.mistakeCount)
+                put("s", r.surah); put("sn", r.surahName); put("t", r.lastReviewedAt)
+                put("rc", r.reviewCount); put("ba", r.bestAccuracy); put("la", r.lastAccuracy); put("mc", r.mistakeCount)
             })
         }
         return arr.toString()
@@ -419,17 +448,7 @@ class PreferencesStore(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    add(
-                        HifzReviewRecord(
-                            surah = o.getInt("s"),
-                            surahName = o.getString("sn"),
-                            lastReviewedAt = o.optLong("t", 0L),
-                            reviewCount = o.optInt("rc", 1),
-                            bestAccuracy = o.optInt("ba", 100),
-                            lastAccuracy = o.optInt("la", 100),
-                            mistakeCount = o.optInt("mc", 0)
-                        )
-                    )
+                    add(HifzReviewRecord(o.getInt("s"), o.getString("sn"), o.optLong("t", 0L), o.optInt("rc", 1), o.optInt("ba", 100), o.optInt("la", 100), o.optInt("mc", 0)))
                 }
             }
         }.getOrDefault(emptyList())
@@ -447,10 +466,7 @@ class PreferencesStore(private val context: Context) {
             val obj = JSONObject(raw)
             buildMap {
                 val it = obj.keys()
-                while (it.hasNext()) {
-                    val k = it.next()
-                    put(k, obj.optInt(k, 0))
-                }
+                while (it.hasNext()) { val k = it.next(); put(k, obj.optInt(k, 0)) }
             }
         }.getOrDefault(emptyMap())
     }
@@ -465,9 +481,7 @@ class PreferencesStore(private val context: Context) {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) add(arr.getString(i))
-            }
+            buildList { for (i in 0 until arr.length()) add(arr.getString(i)) }
         }.getOrDefault(emptyList())
     }
 }

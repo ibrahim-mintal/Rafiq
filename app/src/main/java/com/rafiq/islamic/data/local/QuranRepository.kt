@@ -3,6 +3,10 @@ package com.rafiq.islamic.data.local
 import android.content.Context
 import com.rafiq.islamic.data.models.Ayah
 import com.rafiq.islamic.data.models.AyahSearchResult
+import com.rafiq.islamic.data.models.MushafLine
+import com.rafiq.islamic.data.models.MushafLineType
+import com.rafiq.islamic.data.models.MushafPage
+import com.rafiq.islamic.data.models.MushafWordToken
 import com.rafiq.islamic.data.models.RadioStation
 import com.rafiq.islamic.data.models.Reciter
 import com.rafiq.islamic.data.models.Surah
@@ -21,6 +25,12 @@ class QuranRepository(private val context: Context) {
 
     private val _surahsFlow = MutableStateFlow<List<Surah>>(emptyList())
     val surahsFlow: StateFlow<List<Surah>> = _surahsFlow.asStateFlow()
+
+    @Volatile
+    private var cachedMushafPages: List<MushafPage>? = null
+
+    private val _mushafPagesFlow = MutableStateFlow<List<MushafPage>>(emptyList())
+    val mushafPagesFlow: StateFlow<List<MushafPage>> = _mushafPagesFlow.asStateFlow()
 
     @Volatile
     private var cachedTafsir: Map<Int, List<String>>? = null
@@ -109,6 +119,70 @@ class QuranRepository(private val context: Context) {
     }
 
     suspend fun getSurah(number: Int): Surah? = getSurahs().firstOrNull { it.number == number }
+
+    suspend fun loadMushafPages(): List<MushafPage> = withContext(Dispatchers.IO) {
+        cachedMushafPages?.let { return@withContext it }
+        val json = context.assets.open("mushaf_15lines.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val root = JSONObject(json)
+        val arr = root.getJSONArray("pages")
+        val list = ArrayList<MushafPage>(arr.length())
+
+        for (i in 0 until arr.length()) {
+            val pObj = arr.getJSONObject(i)
+            val pageNum = pObj.getInt("p")
+            val juz = pObj.optInt("j", 1)
+            val hizb = pObj.optInt("h", 1)
+            val rub = pObj.optInt("r", 1)
+            val linesArr = pObj.getJSONArray("lines")
+            val lines = ArrayList<MushafLine>(linesArr.length())
+            var pageWordCursor = 0
+
+            for (j in 0 until linesArr.length()) {
+                val lObj = linesArr.getJSONObject(j)
+                val lineNum = lObj.getInt("l")
+                when (lObj.getString("t")) {
+                    "h" -> lines.add(
+                        MushafLine(lineNumber = lineNum, type = MushafLineType.HEADER, surahNumber = lObj.optInt("s", 1))
+                    )
+                    "b" -> lines.add(
+                        MushafLine(lineNumber = lineNum, type = MushafLineType.BASMALA, surahNumber = lObj.optInt("s", 1))
+                    )
+                    else -> {
+                        val itemsArr = lObj.getJSONArray("items")
+                        val tokens = ArrayList<MushafWordToken>(itemsArr.length())
+                        for (k in 0 until itemsArr.length()) {
+                            val tok = itemsArr.getJSONArray(k)
+                            val txt = tok.getString(0).replace("\uFEFF", "").trim()
+                            val sn = tok.getInt(1)
+                            val an = tok.getInt(2)
+                            val isEnd = tok.getInt(3) == 1
+                            if (isEnd) {
+                                tokens.add(MushafWordToken(txt, sn, an, isAyahEnd = true, wordIndexInPage = -1))
+                            } else if (normalizeArabic(txt).isNotBlank()) {
+                                tokens.add(MushafWordToken(txt, sn, an, isAyahEnd = false, wordIndexInPage = pageWordCursor++))
+                            }
+                        }
+                        lines.add(MushafLine(lineNumber = lineNum, type = MushafLineType.WORDS, tokens = tokens))
+                    }
+                }
+            }
+            list.add(MushafPage(pageNum, juz, hizb, rub, lines))
+        }
+        cachedMushafPages = list
+        _mushafPagesFlow.value = list
+        list
+    }
+
+    suspend fun pageForSurah(surahNumber: Int): Int =
+        getSurah(surahNumber)?.ayahs?.firstOrNull()?.page ?: 1
+
+    suspend fun pageForAyah(surahNumber: Int, ayahNumber: Int): Int =
+        getSurah(surahNumber)?.ayahs?.firstOrNull { it.numberInSurah == ayahNumber }?.page ?: 1
+
+    suspend fun pageForJuz(juz: Int): Int {
+        val pages = loadMushafPages()
+        return pages.firstOrNull { it.juz == juz }?.pageNumber ?: 1
+    }
 
     suspend fun getTafsirForAyah(surahNumber: Int, ayahNumber: Int): String = withContext(Dispatchers.IO) {
         val map = cachedTafsir ?: run {

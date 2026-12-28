@@ -53,12 +53,14 @@ import androidx.navigation.navArgument
 import com.rafiq.islamic.RafiqApplication
 import com.rafiq.islamic.audio.PlaybackKind
 import com.rafiq.islamic.data.models.AppThemeId
+import com.rafiq.islamic.data.models.MushafViewMode
 import com.rafiq.islamic.data.models.UserPreferences
 import com.rafiq.islamic.data.prayer.AthanScheduler
 import com.rafiq.islamic.ui.components.MiniAudioPlayerBar
 import com.rafiq.islamic.ui.components.RafiqBottomBar
 import com.rafiq.islamic.ui.screens.AdhkarScreen
 import com.rafiq.islamic.ui.screens.HomeScreen
+import com.rafiq.islamic.ui.screens.MushafPagerScreen
 import com.rafiq.islamic.ui.screens.PrayersQiblaScreen
 import com.rafiq.islamic.ui.screens.QuranListScreen
 import com.rafiq.islamic.ui.screens.QuranReaderScreen
@@ -114,13 +116,25 @@ fun RafiqAppRoot(
         }
     }
 
+    fun openQuranDestination(surah: Int, ayah: Int, startInHifz: Boolean) {
+        if (prefs.mushafViewMode == MushafViewMode.MUSHAF_15_LINES || startInHifz) {
+            scope.launch {
+                val page = app.quranRepository.pageForAyah(surah, ayah)
+                navController.navigate("mushaf/$page/$startInHifz") { launchSingleTop = true }
+            }
+        } else {
+            navController.navigate("reader/$surah/$ayah/$startInHifz") { launchSingleTop = true }
+        }
+    }
+
     val showBottomNav = currentRoute in setOf("home", "quran", "adhkar", "tasbih", "radio")
+    val isInMushafOrReader = currentRoute?.startsWith("reader") == true || currentRoute?.startsWith("mushaf") == true
 
     Scaffold(
         containerColor = p.background,
         bottomBar = {
             Column(modifier = Modifier.navigationBarsPadding()) {
-                if (currentRoute != "radio" && currentRoute?.startsWith("reader") != true) {
+                if (currentRoute != "radio" && !isInMushafOrReader) {
                     MiniAudioPlayerBar(
                         audioState = audioState,
                         onTogglePlay = { app.audioController.togglePlayPause() },
@@ -129,9 +143,7 @@ fun RafiqAppRoot(
                             if (audioState.kind == PlaybackKind.RADIO) {
                                 navigateToTab("radio")
                             } else if (audioState.activeSurah > 0) {
-                                navController.navigate("reader/${audioState.activeSurah}/${audioState.activeAyah}/false") {
-                                    launchSingleTop = true
-                                }
+                                openQuranDestination(audioState.activeSurah, audioState.activeAyah, false)
                             }
                         }
                     )
@@ -166,7 +178,7 @@ fun RafiqAppRoot(
                     },
                     onOpenQuran = { navigateToTab("quran") },
                     onContinueReading = { s, a, hifz ->
-                        navController.navigate("reader/$s/$a/$hifz") { launchSingleTop = true }
+                        openQuranDestination(s, a, hifz)
                     },
                     onOpenAdhkar = { navigateToTab("adhkar") },
                     onOpenTasbih = { navigateToTab("tasbih") },
@@ -182,13 +194,79 @@ fun RafiqAppRoot(
                     repository = app.quranRepository,
                     prefs = prefs,
                     onOpenSurah = { s, a, hifz ->
-                        navController.navigate("reader/$s/$a/$hifz") { launchSingleTop = true }
+                        openQuranDestination(s, a, hifz)
                     },
                     onRemoveBookmark = { key ->
                         scope.launch { app.preferencesStore.removeBookmark(key) }
                     },
                     onClearMistakesForSurah = { sNum ->
                         scope.launch { app.preferencesStore.clearMistakesForSurah(sNum) }
+                    }
+                )
+            }
+
+            // Real 604-page 15-line Madani Mushaf + Blank-Page Strict Voice Dictation!
+            composable(
+                route = "mushaf/{page}/{blank}",
+                arguments = listOf(
+                    navArgument("page") { type = NavType.IntType },
+                    navArgument("blank") { type = NavType.BoolType }
+                ),
+                enterTransition = { slideInHorizontally(tween(240)) { -it / 4 } + fadeIn(tween(180)) },
+                exitTransition = { slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(140)) },
+                popEnterTransition = { fadeIn(tween(160)) },
+                popExitTransition = { slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(140)) }
+            ) { entry ->
+                val pageNum = entry.arguments?.getInt("page") ?: prefs.lastReadPage
+                val blankMode = entry.arguments?.getBoolean("blank") ?: false
+                MushafPagerScreen(
+                    initialPage = pageNum,
+                    startInBlankDictation = blankMode,
+                    repository = app.quranRepository,
+                    audioController = app.audioController,
+                    prefs = prefs,
+                    audioState = audioState,
+                    onBack = { navController.popBackStack() },
+                    onSwitchToTextView = { s, a ->
+                        navController.navigate("reader/$s/$a/$blankMode") {
+                            popUpTo("mushaf/{page}/{blank}") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
+                    onPageChanged = { pg, s, a ->
+                        scope.launch { app.preferencesStore.setLastReadPage(pg, s, a) }
+                    },
+                    onSaveBookmark = { bm ->
+                        scope.launch { app.preferencesStore.toggleOrUpdateBookmark(bm, forceSave = true) }
+                    },
+                    onRecordMistake = { rec ->
+                        scope.launch { app.preferencesStore.recordHifzMistake(rec) }
+                    },
+                    onSaveReviewSession = { s, sName, acc, mistakes ->
+                        scope.launch { app.preferencesStore.recordHifzReviewSession(s, sName, acc, mistakes) }
+                    },
+                    onSaveDictationProgress = { pg, cur, mat ->
+                        scope.launch { app.preferencesStore.saveDictationSession(pg, cur, mat) }
+                    },
+                    onClearDictationProgress = {
+                        scope.launch { app.preferencesStore.clearDictationSession() }
+                    },
+                    onSelectViewMode = { mode ->
+                        scope.launch { app.preferencesStore.setMushafViewMode(mode) }
+                    },
+                    onSelectReciter = { id ->
+                        scope.launch { app.preferencesStore.setReciter(id) }
+                    },
+                    onUpdateRecitationSettings = { dm, beep, stop, tashkeel, resumable ->
+                        scope.launch {
+                            app.preferencesStore.setRecitationSetting(
+                                detectMistakes = dm,
+                                beepOnMistake = beep,
+                                stopOnMistake = stop,
+                                detectTashkeel = tashkeel,
+                                resumableSession = resumable
+                            )
+                        }
                     }
                 )
             }

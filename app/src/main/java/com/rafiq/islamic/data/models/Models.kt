@@ -47,6 +47,51 @@ enum class AppThemeId(
     }
 }
 
+enum class MushafViewMode(val storageKey: String, val titleAr: String, val subtitleAr: String) {
+    MUSHAF_15_LINES(
+        storageKey = "mushaf_15",
+        titleAr = "مصحف",
+        subtitleAr = "المصحف المدني (١٤٠٥) — ٦٠٤ صفحة"
+    ),
+    AYAH_TEXT(
+        storageKey = "ayah_text",
+        titleAr = "نص قرآني",
+        subtitleAr = "نص قرآني قابل لتغيير الحجم مع التفسير"
+    );
+
+    companion object {
+        fun fromKey(key: String?): MushafViewMode =
+            entries.firstOrNull { it.storageKey == key } ?: MUSHAF_15_LINES
+    }
+}
+
+data class MushafWordToken(
+    val text: String,
+    val surah: Int,
+    val ayah: Int,
+    val isAyahEnd: Boolean,
+    val wordIndexInPage: Int // -1 for ayah end marker
+) {
+    val key: String get() = "$surah:$ayah:$wordIndexInPage"
+}
+
+enum class MushafLineType { HEADER, BASMALA, WORDS }
+
+data class MushafLine(
+    val lineNumber: Int,
+    val type: MushafLineType,
+    val surahNumber: Int = 0,
+    val tokens: List<MushafWordToken> = emptyList()
+)
+
+data class MushafPage(
+    val pageNumber: Int,
+    val juz: Int,
+    val hizb: Int,
+    val rub: Int,
+    val lines: List<MushafLine>
+)
+
 data class Ayah(
     val numberInSurah: Int,
     val globalNumber: Int,
@@ -205,8 +250,10 @@ data class UserPreferences(
     val reciterId: String = "husary",
     val quranFontSizeSp: Float = 24f,
     val continuousMushafMode: Boolean = false,
+    val mushafViewMode: MushafViewMode = MushafViewMode.MUSHAF_15_LINES,
     val lastReadSurah: Int = 1,
     val lastReadAyah: Int = 1,
+    val lastReadPage: Int = 1,
     val dailyGoalAyahs: Int = 20,
     val todayReadAyahs: Int = 0,
     val lastReadDateKey: String = "",
@@ -218,6 +265,15 @@ data class UserPreferences(
     val hifzMistakesLog: List<HifzMistakeRecord> = emptyList(),
     val hifzReviews: List<HifzReviewRecord> = emptyList(),
     val adhkarDoneToday: Map<String, Int> = emptyMap(),
+    // Recitation Settings (matching user screenshots)
+    val detectMistakes: Boolean = true,
+    val beepOnMistake: Boolean = true,
+    val stopOnMistake: Boolean = true,
+    val detectTashkeel: Boolean = false,
+    val resumableSession: Boolean = true,
+    val savedDictationPage: Int = 0,
+    val savedDictationCursor: Int = 0,
+    val savedDictationMatchedKeys: Set<String> = emptySet(),
     val voiceApiEndpoint: String = "",
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val customDhikrList: List<String> = emptyList()

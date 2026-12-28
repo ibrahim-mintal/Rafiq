@@ -33,9 +33,10 @@ class RafiqApplication : Application() {
         audioController = RafiqAudioController(this)
         createNotificationChannels()
 
-        // Preload the 114 surahs on background IO so the Quran tab opens instantaneously
+        // Preload the 114 surahs and 604 Madani Mushaf pages on background IO
         appScope.launch {
             runCatching { quranRepository.getSurahs() }
+            runCatching { quranRepository.loadMushafPages() }
         }
     }
 
